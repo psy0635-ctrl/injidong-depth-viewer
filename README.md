@@ -1,146 +1,82 @@
-# 인지동 공통 데이터·인터페이스 규격 v1.0.0
+# RGB-D ZIP 검토 · Depth 점군 · ROI
 
-> **2026-10-24 현재:** 저장·재생/독립 ADE95 뷰어에 더해 PC 모바일 ZIP·외부 기대값·HTTP 목록/다운로드·Depth/3D·후보 평면 ROI 저장/재열기를 별도 앱으로 통합했다. [최신 상태](docs/STATUS_20261024_ko.md), [앱 실행](apps/local_review/README.md), [전체 작업 게시 대조28개](docs/WORK_PUBLICATION_20261024_ko.md)를 먼저 읽는다. 실제 서버·Android 공동 연결, 모바일 RGB 픽셀 정렬·실제 컬러, 물리 바닥/중력·부피/중량 정확도는 미검증이다. 아래10/07 담당·착수 설명은 당시 기록이다. 코어 schema_version은1.0.0을 유지한다.
+RGB-D 세션 ZIP을 열어 파일 크기·SHA-256·구조를 검토하고, 유효 Depth를 카메라 좌표계의 3D 점군으로 표시해 관심 영역(ROI)을 저장·재열기하는 Python PC 검토 도구입니다. 지원하는 HTTP 응답 형식에서는 세션 목록과 다운로드 파일을 대조해 검증한 ZIP을 열 수 있습니다.
 
-**확정일: 2026-10-07 / 적용: ADE-51, 로봇팔·모바일 Depth 기반 중량 추정**
+- **개인 구현(박수용)** · 세션 목록·다운로드 검증, ZIP 로드, Depth 점군과 ROI 저장·재열기. [개인 뷰어 PR #4](https://github.com/psy0635-ctrl/injidong-depth-viewer/pull/4)
+- **팀 프로젝트 경험** · 학교 서버 배포와 파일 전달·인계를 담당했습니다. 집 PC에서 별도 HTTP 클라이언트로 받은 합성 ZIP을 검증 후 뷰어로 열었습니다. [공개 포트폴리오 소개와 합성 시연 이미지](https://github.com/psy0635-ctrl/injidong-rgbd-portfolio)
+- **검증 범위** · 실서버와 Android 실기기의 공동 연결, 모바일 RGB·Depth 정렬, 실제 바닥·부피·중량 및 모델 정확도는 미검증입니다.
 
-강석현의 “내 테스크를 진행하고 규격부터 정해 달라”는 요청을 근거로 확정한 개발 기준이다. 박수용의 `common-contract-proposal.md` draft-1을 검토해 입력 분리·단위·좌표·보정·실패 처리를 채택하고, 저장 파일·타임스탬프 표현·실측 라벨 분리·출력 필드를 확정했다. 실기기 연결 및 중량 정확도 검증 완료를 의미하지 않는다.
+## Windows PowerShell 빠른 시작 · 합성 ZIP
 
-## 1. 이번 주 착수 기준
+Python 3.11 또는 3.12와 Tcl/Tk가 필요합니다. NumPy·Matplotlib·Pillow 버전은 [앱 의존성](apps/local_review/requirements.txt)을 따릅니다. 카메라나 실제 촬영 ZIP, 서버 설치 없이 실행할 수 있습니다.
 
-| 담당 | 바로 구현할 범위 | 전달할 결과 |
-|---|---|---|
-| 도형준 | 확보한 카메라의 모델·펌웨어·SDK·Depth profile 기록, PC 캡처 어댑터 | 원본 10프레임 이상 + 정규화 세션 + 실행 방법 |
-| 박수용 | 저장 프레임 로더/재생, 유효 Depth·단위 전처리, 카메라 좌표 Point Cloud | 동일 입력의 반복 재생 결과, 기대 좌표/실패 사례 테스트 |
-| 이가영 | FeaturePacket → PredictionResult, 모델 없는 상태와 화면 연결 | `not_ready`/실패/합성 성공 fixture를 구분한 출력·UI |
-| 강석현 | 본 규격 기준 통합 검토, 카메라별 실측 샘플 승인, 공식 저장소 확정 | 실제 샘플 비교·PR 검토 및 병합 승인 |
+아래 명령은 새 작업용 저장소의 루트에서 실행합니다. 합성 ZIP과 ROI 출력까지 기존 작업에서 분리하려면 임시 디렉터리 안에 새 checkout을 준비합니다. 이미 정상적인 가상환경이 있으면 그 환경의 Python 실행 파일을 사용합니다.
 
-기본 환경은 **PC의 Python venv**다. Android 에뮬레이터나 OS 가상머신을 의미하지 않는다. Python **3.11 또는 3.12**, 공용 필수 의존성 **NumPy 2.3.5**. 이 배포본은 Python 3.12.14에서 검증했다. OpenCV/Open3D/YOLO/카메라 SDK는 담당 모듈에서 필요할 때만 추가하고 실제 설치 버전을 기록한다. Android 구현 시 Kotlin 어댑터가 같은 필드·단위로 변환한다. PC 재생 성공과 휴대폰 USB 실연결 성공은 각각 기록한다.
+**새 가상환경이 필요한 경우에만** 아래 설치 명령을 실행합니다.
 
-## 2. 단위·좌표계
-
-| 항목 | 확정 규격 |
-|---|---|
-| Depth | `depth_m`: H×W, float32, **m**, 광축 방향 Z 거리 |
-| 유효성 | `valid_mask`: 같은 H×W bool. 유효=finite & >0, 무효 Depth는 **0** |
-| 대상 분리 | `target_mask`: 선택 H×W bool, Depth 좌표에 정렬. 출처·버전 필수 |
-| 픽셀 | `depth[v,u]`: u=오른쪽, v=아래, 정수 인덱스를 픽셀 중심으로 사용 |
-| 카메라 좌표 | X 오른쪽, Y 아래, Z 전방; **m** |
-| 내참수 | 실제 Depth profile의 width/height/fx/fy/cx/cy. 픽셀 단위, rectified pinhole |
-| 자세 | `p_to = R(quaternion_xyzw) × p_from + translation_m`; 단위 quaternion, m |
-| IMU | 각속도 rad/s, 가속도 m/s². IMU 축·카메라 외참수는 별도 기록 |
-| 부피 | `volume_m3`: **m³**. cm³ 변환은 ×1,000,000 |
-| 중량 | 실측 `ground_truth_weight_g`, 예측 `predicted_weight_g`: **g** |
-| 시각 | ns를 **10진 문자열**로 저장. clock_domain/origin과 함께 해석 |
-
-Point Cloud 변환: `X=(u-cx)*Z/fx`, `Y=(v-cy)*Z/fy`, `Z=depth_m[v,u]`. dtype만 보고 mm로 추정하지 않는다. 어댑터는 SDK/profile에서 확인한 `raw_scale_to_m`으로 변환한다. 광선 방향 거리인 입력은 내참수·보정으로 Z 거리로 변환한 뒤 넘긴다. RGB 내참수를 Depth에 사용하거나 미보정 영상을 pinhole로 선언하지 않는다. 미지원 왜곡/보정은 실패로 반환한다.
-
-## 3. FramePacket: 필드와 빈 값
-
-정확한 필드·자료형·필수/nullable 규칙은 `schemas/frame.schema.json`이 기준이다. 모든 키를 보존하며 모르는 값은 null로 채운다. JSON의 NaN/Infinity는 금지한다.
-
-| 그룹 | 내용 |
-|---|---|
-| 식별 | schema_version, frame_id, session_id, specimen_id(미확보 시 null) |
-| 경로 | source_path=`robot`/`mobile_pc_replay`/`mobile_device` |
-| 원본 출처 | capture_source=`robot`/`mobile_device`/`pc_camera`/`synthetic`; 재생 시 원본 출처 유지 |
-| provenance | real/synthetic, camera(vendor/model/serial/firmware/sdk/profile), raw 파일·SHA-256·단위·변환 계수, 합성 seed/config |
-| storage/depth | NPZ 참조와 SHA-256, 배열 key/shape/dtype/unit/semantics |
-| intrinsics | Depth 보정값 + calibration_id |
-| 시간 | capture_time, host_receive_time, replay_time를 별도 유지 |
-| pose/imu | 없으면 null. pose는 camera→world 등 실제 변환. IMU orientation만으로 위치를 생성하지 않음 |
-| sync | missing/unverified/verified, residual offset/uncertainty/tolerance/evidence |
-| capture_conditions | 카메라 거리, 조명, 재료, 메모. 모르면 null |
-| 대상/부피 | target_mask_info, support_plane, volume_request. 미확보 시 null |
-
-`frame_id`는 session 내 유일해야 한다. 예: `cam01_000001`. specimen_id는 동일 물리적 시료의 모든 촬영에서 같아야 한다. 로봇과 모바일이 다른 시료를 같은 ID로 쓰지 않도록 session 생성 시 팀 공용 시료 목록과 연결한다.
-
-### 시간·자세 처리
-
-timestamp 객체는 `{ns, clock_domain, origin}`을 모두 채우거나 모두 null로 둔다. 센서 시각이 없으면 capture_time=null, PC 수신 시각은 host_receive_time에 기록한다. 재생 시 원본 capture_time을 현재 시각으로 바꾸지 않는다. ns 문자열을 JavaScript Number로 변환하지 않는다(BigInt/문자열 사용).
-
-pose.time은 실제 자세 측정 시각이며, 카메라와 다른 시계는 측정한 매핑으로 비교한다. sync.offset_ns는 시계 매핑·보간 후 남은 pose_time−capture_time 오차, uncertainty_ns는 매핑 불확실성 상한이다. verified는 `abs(offset)+uncertainty ≤ tolerance`와 매핑/보간 방법·교정 ID 등의 evidence가 있을 때만 사용한다. 허용치는 실험 요구에 따라 기록하며 임의로 전부 동기화된 것으로 처리하지 않는다.
-
-pose가 없거나 동기화가 미검증이면 **카메라 좌표 단일 프레임 처리**를 진행한다. world 좌표 융합·다중 시점 합성·자세 의존 예측에는 실제 camera→world 보정, capture/pose 시각 및 검증된 sync가 필요하다. 단위행렬 자세·0 위치·가짜 timestamp로 채우지 않는다. IMU camera_to_imu는 별도 외참수이며 IMU 좌표를 카메라 좌표라고 가정하지 않는다.
-
-## 4. 저장 파일
-
-```text
-session/
-  frames.jsonl
-  labels.jsonl              # 실측 확보 후 생성, 추론 로더에서는 읽지 않음
-  frame_000001/
-    metadata.json
-    arrays.npz             # depth_m, valid_mask, 선택 target_mask
-  raw/                     # 원본 확보 시 보존, metadata에 경로와 SHA-256
-  results/                 # ProcessingResult, FeaturePacket, PredictionResult
+```powershell
+py -3.11 -m venv .venv
+& '.\.venv\Scripts\python.exe' -m pip install -r 'apps/local_review/requirements.txt'
 ```
 
-frames.jsonl의 한 줄: `{"frame_id":"cam01_000001","metadata_path":"frame_000001/metadata.json"}`. metadata_path는 session 상대 경로이며 외부로 벗어날 수 없다. 각 metadata의 arrays.npz는 해당 frame 디렉터리에 둔다. NPZ는 pickle을 사용하지 않고 정해진 배열만 저장한다. 모든 JSON/JSONL은 UTF-8.
+기존 정상 환경을 쓰는 경우에는 아래의 `$viewerPython`에 해당 Python 실행 파일 경로를 지정합니다.
 
-원본은 최초 저장하고 덮어쓰지 않는다. 전처리·모델 실행 결과는 config_version/model_id를 포함하여 별도 저장한다. labels.jsonl은 `schemas/label.schema.json`에 따른 시료별 측정값·측정 기기·분해능·방법·근거를 저장한다. ground truth는 학습·평가에서 specimen_id로 결합하며 FeaturePacket/추론 입력에 넣지 않는다. 아직 측정하지 않은 중량을 0으로 입력하지 않는다. 0g은 실제 측정값일 때만 유효하다.
+```powershell
+$viewerPython = '.\.venv\Scripts\python.exe'
+& $viewerPython -m pip check
 
-## 5. 공통 인터페이스
+$reviewRun = Join-Path ([System.IO.Path]::GetTempPath()) ('injidong-review-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $reviewRun -ErrorAction Stop | Out-Null
+$reviewZip = Join-Path $reviewRun 'synthetic-mobile.zip'
 
-카메라 SDK는 어댑터에만 의존한다. 전처리·부피·예측 모듈은 Orbbec/RealSense 객체를 받지 않는다.
-
-| 경계 | 함수/데이터 계약 | 담당 |
-|---|---|---|
-| 카메라 어댑터 | SDK 원본 → `FramePacket(metadata, depth_m, valid_mask, target_mask=None)` | 도형준, 모바일 어댑터 박수용 |
-| 저장/재생 | `load_frame(metadata_path) -> FramePacket`; `iter_frames(session_dir)` | 박수용 |
-| 검증 | `validate_frame(frame, require_world_pose=False)` | 공용 기준; reference 제공 |
-| 처리 | `process_frame(frame, config) -> ProcessingResult` | 박수용 |
-| 특징 | 성공한 부피 결과 → FeaturePacket; feature_version 명시 | 박수용·이가영 |
-| 예측 | `predict_weight(features, model) -> PredictionResult` | 이가영 |
-| 화면 | PredictionResult 상태별 표시; g 표시는 success일 때만 | 이가영 |
-
-`process_frame`과 `predict_weight`는 구현 담당자의 작업이다. 배포 코드에는 로드·재생·검증·카메라 Point Cloud 기준 계산·부피 사전조건 확인·모델 미준비 결과 생성만 포함한다. 실제 부피/학습 모델을 구현한 것으로 취급하지 않는다.
-
-ProcessingResult 필드: version/frame_id/status/stage/point_cloud/volume_m3/volume_method/assumptions/valid_depth_ratio/provenance_kind/config_version/errors/warnings. Point Cloud 파일은 float32 N×3 `points_m` 배열을 NPZ에 저장하고 파일·key·SHA-256·단위·좌표 frame·point_count를 출력한다. 부피 미계산/실패는 null이며 0을 성공값으로 쓰지 않는다.
-
-FeaturePacket 필드: version/frame_id/specimen_id/volume_m3/volume_method/material/provenance_kind/pose_features/feature_version. 최초 버전 `volume_only_v1`은 양의 부피만으로 학습 가능한 기준 입력이다. 재료를 사용하면 `volume_material_v1`(material 필수), 자세를 사용하면 `volume_pose_v1`(유효 자세로 계산한 tilt_rad 필수)로 명시한다. 근거 없는 pose feature를 채우지 않는다. 각 model_id는 학습 시 사용한 feature_version과 결합한다.
-
-PredictionResult 필드: version/frame_id/status/predicted_weight_g/model_id/feature_version/provenance_kind/quality/quality_policy_id/errors/warnings. success는 nonnegative weight + model_id와 빈 errors가 필요하다. failure/not_ready는 weight=null와 오류 이유를 반환한다. 모델 파일/지원 feature가 없으면 MODEL_NOT_READY/MODEL_INCOMPATIBLE. 품질 판정 기준이 정해지기 전에는 quality=unknown, policy=null. 중량 예측 자체의 성공을 품질 합격으로 해석하지 않는다.
-
-라이브러리 로더의 실패는 ContractError(code,message), 파이프라인 경계에서는 이를 failure 결과로 변환한다. 대표 코드: SCHEMA_INVALID, INPUT_CORRUPT, DEPTH_SHAPE_INVALID, DEPTH_DTYPE_INVALID, DEPTH_VALUES_INVALID, UNIT_UNKNOWN, SEMANTICS_UNSUPPORTED, INTRINSICS_INVALID, NO_VALID_DEPTH, TIMESTAMP_REQUIRED, POSE_REQUIRED, SYNC_UNVERIFIED, TARGET_UNAVAILABLE, SUPPORT_PLANE_REQUIRED, VOLUME_ASSUMPTION_REQUIRED, PLANE_BASIS_INVALID, COVERAGE_INSUFFICIENT, MODEL_NOT_READY, MODEL_INCOMPATIBLE. 상세 메시지는 실제 원인으로 작성한다.
-
-## 6. 부피 계산의 유효 조건
-
-우선 방법은 draft-1의 **높이 적분**이다. Support plane은 카메라 좌표의 `normal·p + offset_m=0`, normal 길이=1. normal은 지지면에서 물체 쪽을 향한다. plane_basis의 u/v는 직교 단위벡터, `u×v=normal`, origin은 지지면 위에 있어야 한다. footprint_polygon_uv_m는 이 basis의 알려진 바닥 영역, grid_pitch_m는 실제 적분 격자 크기다.
-
-알려진 footprint와 전체 윗면 관측, 내부 공동·오버행 등 방법의 제한을 확인한 경우에만 assumptions_confirmed=true로 설정하고 evidence를 기록한다. 대상 mask만의 외접 사각형을 임의 footprint로 쓰지 않는다. 높이는 plane 기준으로 계산하고 셀별 관측 커버리지를 확인한다. 빈 셀·가림·대상 안 invalid depth를 0 높이로 채워 부피를 축소하지 않는다. point count를 부피로 쓰지 않는다. 조건이 맞지 않으면 실패로 반환하거나 별도 방법/버전으로 평가한다. reference의 volume_preflight 통과는 실제 격자 커버리지나 부피 정확도를 검증한 것이 아니다.
-
-## 7. 예제 실행과 검증
-
-```bash
-python -m venv .venv
-# Windows PowerShell: .venv\Scripts\Activate.ps1
-# Linux/macOS: source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests -v
-python src/contract.py examples/synthetic
+& $viewerPython -B -X utf8 'apps/local_review/make_synthetic_demo.py' --output $reviewZip
+& $viewerPython -B -X utf8 'apps/local_review/run_review_viewer.py' --mobile-zip $reviewZip
 ```
 
-합성 입력 raw_mm=`[[1000,1000],[1000,0]]`, scale=.001, fx=fy=100, cx=cy=0. Point Cloud 기대값은 `[[0,0,1],[.01,0,1],[0,.01,1]]` m, 순서는 유효 픽셀의 행 우선 순서다. 대상 mask와 지지면이 없으므로 부피를 산출할 수 없다. 결과 예제의 `features_synthetic.json` 부피는 인터페이스 fixture이고 카메라 입력에서 계산한 실측 부피가 아니다. synthetic 데이터는 UI/연결 테스트에만 사용한다.
+생성기는 32×24 합성 Depth 두 프레임을 담은 새 ZIP과 세션 ID·크기·SHA-256을 출력합니다. 뷰어에서는 다음 순서로 확인합니다.
 
-`schemas/*.schema.json`은 Draft 2020-12 JSON Schema이다. src/contract.py의 구조 검사기는 **이 배포 스키마에서 사용하는 키워드만** 지원하며 일반 JSON Schema 라이브러리가 아니다. 배열 dtype/shape/finite, 보정·시간·상태의 의미 조건은 추가 검증한다. 테스트 결과는 VALIDATION.md에 기록한다.
+1. 파일 검사 완료 후 프레임 목록에서 `synthetic_0001`을 선택합니다.
+2. **Depth 지지면 후보 지정**을 누르고 Depth 화면에서 평면 후보 사각형을 드래그합니다. 후보 기준으로 정사영된 점군에서 ROI를 드래그해 선택합니다.
+3. **저장 ROI + 전체점**으로 저장합니다. 생성된 `apps/mobile_roi_outputs/run_*/exports/roi_*` 폴더 전체를 보관합니다.
+4. 같은 합성 ZIP을 다시 열어 같은 프레임을 선택한 뒤 **현재 프레임 ROI 재열기**로 실제 `roi_*` 폴더를 지정합니다. 원본 ZIP·내부 파일 해시, 저장 basis, 전체 선택 픽셀 ID를 검증하며 표시점 수를 줄여도 전체 선택을 보존합니다.
 
-## 8. 평가·통합·PR
+합성 ZIP은 위의 임시 폴더에 생성되고 ROI는 앱의 고유 출력 폴더에 저장됩니다. 모바일 모드 출력 위치는 앱 기준 상대 경로이므로 별도 임시 checkout에서 실행하면 결과도 해당 새 폴더에 남습니다. [상세 사용법과 색상·ROI 조작](apps/local_review/README.md)
 
-목표 중량 오차 10%는 실제 실측 g가 있는 real 시료로 평가한다. 양의 실측값에 대해 `APE=abs(pred-true)/true*100`, `MAPE=평균 APE`. MAPE·MAE(g)·RMSE(g)·APE≤10% 비율·전체/성공/실패 시료 수를 함께 보고한다. 0g 시료는 상대오차 제외·MAE/RMSE 포함 여부를 별도 명시한다. synthetic·모델 미준비 결과는 정확도 집계에서 제외한다. 동일 물리 시료의 프레임이 train/test에 섞이지 않도록 specimen_id 기준으로 분리한다. 데이터셋과 평가 split 버전을 보존한다.
+## 처리 흐름과 기능
 
-공식 저장소 URL은 아직 확정되지 않았다. 개인 백업 저장소를 공식 저장소로 지정하지 않는다. 공식 저장소가 준비되기 전에도 이 문서·ZIP 기준으로 로컬 구현을 시작할 수 있다. 저장소가 확정되면 `docs/contract/`, `src/ingest/`, `src/processing/`, `src/prediction/`, `tests/`로 이관한다.
+| 단계 | 검토 내용 |
+| --- | --- |
+| ZIP 입력 | 로컬 파일 열기, 경로·ZIP 구조·배열·세션 검사. 외부 기대값이 제공된 경로에서는 세션 ID·크기·SHA-256 대조 |
+| HTTP GET | 지원 프로필의 목록·페이지·헤더·바이트 검증을 거친 다운로드, 오류·취소 및 임시 파일 수명 처리 |
+| Depth 점군 | 유효 Depth와 내참수로 카메라 좌표계 점을 생성하고 NumPy·Matplotlib·Tk로 표시 |
+| ROI | 후보 평면 정사영에서 사각형 선택·이동·수정, 전체 선택 픽셀 ID와 기준 좌표 저장 및 재열기 |
 
-팀 기준 브랜치: `main`=검토 완료 기준본, `develop`=통합, `feature/ade-번호-설명`=개별 작업. PR 대상 develop, 최종 발표 기준본은 강석현 승인 후 main 반영. 공유 브랜치 직접 push 금지. 모든 통합 PR은 강석현 검토를 거친다. PR에는 이슈, 입력/출력 예제, 재현 명령, 실제/합성 구분, 단위·빈 값·실패 테스트, SDK/환경 버전을 넣는다. 필드/단위/의미 변경은 기존 v1 데이터를 깨지 않도록 새 버전과 migration을 먼저 검토한다.
+| 경로 | 확인 범위 |
+| --- | --- |
+| 뷰어의 HTTP 직접 다운로드 | [PC HTTP 프로필](docs/PC_HTTP_PROFILE_ko.md) 요구사항 및 시험용 루프백 fixture에서 목록·헤더·ZIP 검증 |
+| 집 PC의 보존 서버 합성 시연 | 별도 HTTP 클라이언트로 ZIP을 내려받아 원본과 크기·SHA-256을 확인하고 저장된 파일을 뷰어에서 열어 ROI 저장·재열기 |
 
-## 9. 남아 있는 확인
+모바일 화면의 기본 색은 Depth Z 가짜 색이며 ROI 화면은 단색 점군과 선택 영역을 표시합니다. 후보 평면 및 사각형 ROI는 검토용 범위입니다. 실제 RGB 정렬, 물리 바닥, 실제 부피·중량에 대한 평가 근거는 별도로 확보해야 합니다.
 
-- ADE-63: 공식 저장소 소유자·URL·실제 브랜치 설정, 카메라 현물 모델/펌웨어/SDK/profile 확인.
-- ADE-69: 카메라별 실제 샘플 단위·내참수·재생값 승인. synthetic 테스트로 대체하지 않는다.
-- 실제 휴대폰 OTG/전력/SDK 지원·USB 입력, 로봇 외참수/실동작, 로드셀 측정은 장비 확보 이후 각 이슈에서 검증.
-- Astra Mini·Mini Pro는 최신 이슈의 사용자 전달 장비명이다. 제조사 공용 어댑터 계약만 확정하고 firmware에 맞는 SDK를 선택한다. Orbbec SDK v1/v2의 지원 기기/프로토콜 표를 확인하고 펌웨어를 임의 변경하지 않는다.
+## 검증과 재현 범위
 
-## 근거 문서
+저장소 루트에서 위와 같은 Python 환경으로 실행합니다.
 
-- [박수용 draft-1 제안](https://github.com/psy0635-ctrl/injidong-depth-review/blob/codex/ade-54-ade-55-migration-review/docs/reviews/common-contract-proposal.md) — 검토한 파일 SHA: `90c9f9e5f67602062b6fa4ea5ce975fce3951e4e`.
-- [Orbbec SDK v1](https://github.com/orbbec/OrbbecSDK), [SDK v2](https://github.com/orbbec/OrbbecSDK_v2), [Python wrapper 릴리스](https://github.com/orbbec/pyorbbecsdk/releases), [OpenNI SDK](https://www.orbbec.com/developers/openni-sdk/) — 장비별 실제 지원 확인에 사용.
+```powershell
+& $viewerPython -B -X utf8 'scripts/run_checks.py'
+```
+
+| 구분 | 확인 범위 |
+| --- | --- |
+| 합성 재현 | 위 생성기·모바일 ZIP 열기·ROI 저장 및 재열기. 자동 검증은 외부 입력 없이 core·intake·저장 Depth·합성 부피·local review·두 시점 합성 suite를 실행합니다. |
+| 기존 CI | [Ubuntu · Python 3.11 CI 성공 기록](https://github.com/psy0635-ctrl/injidong-depth-viewer/actions/runs/40068710567) — 기준 커밋 `1aa3e382`의 portable 검증. |
+| 기존 Windows GUI | [2026-10-24 검증 기록](docs/STATUS_20261024_ko.md) — GUI 자동 조작·저장/재열기 등 당시 확인 범위. |
+| 선택 외부 입력 시험 | 승인된 정확한 입력 및 명시적 GUI opt-in이 필요합니다. 제공되지 않으면 해당 시험은 skip됩니다. [시험 조건](apps/local_review/README.md#검증) |
+| 실서버·실기기 | 실제 서버 응답/OpenAPI·Android 공동 연결 및 모델 정확도는 별도 검증 대상입니다. |
+
+## 별도 저장 프레임 뷰어와 데이터 규격
+
+- [ADE-95 저장 Depth·Point Cloud 독립 뷰어](README-viewer.md) · `src/viewer.py`는 저장 세션 전용 진입점으로 모바일 ZIP 앱과 구분합니다.
+- [FramePacket v1.0.0 규격 원문](%EC%9D%B8%EC%A7%80%EB%8F%99_%EC%B5%9C%EC%8B%A0%EA%B8%B0%EC%A4%80_%EA%B7%9C%EA%B2%A9v1.0.0_20261008.md#규격-문서-원문) · 2026-10-07 확정 규격의 보존본입니다. [스키마](schemas/frame.schema.json)와 함께 참고합니다.
+- [2026-10-24 당시 루트 규격 README](https://github.com/psy0635-ctrl/injidong-depth-viewer/blob/1aa3e382265fff4d7071a909ee5b277a488da8b6/README.md) · 당시 담당·착수 기준, 공식 저장소 미확정 및 `develop` 운영 규칙, 규격 적용·검증 조건을 기록한 역사적 문서입니다.
+- [2026-10-24 구현·검증 상태](docs/STATUS_20261024_ko.md) · 당시 코드·GUI·선택 외부 입력 확인 범위입니다.

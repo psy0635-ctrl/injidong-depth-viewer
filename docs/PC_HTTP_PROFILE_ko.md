@@ -20,3 +20,13 @@ PC 개발 기본 설정은 I/O3초·HTTP 요청120초, JSON1MiB, ZIP128MiB다. �
 loopback 시험 fixture는 127.0.0.1의 OS 배정 포트만 사용한다. X-Test-Fixture·TEST_HTTP_ERROR·고정 시험 stored_at/cursor는 시험용이며 실제 서비스 요구사항이 아니다. 실제 후보 주소·이웃 포트를 탐색하지 않는다. 비loopback HTTP에는 명시적 개발 허용이 필요하며 HTTPS 인증서 검증을 끄지 않는다.
 
 업로드 multipart 및 created/existing·storage_status·최초 stored_at 보존은 기존 서버/Android 협의 범위다. 이 클라이언트는 POST를 구현하지 않는다. 실제 연결 전에 응답/OpenAPI·확정 origin/네트워크·인증 전달 방식·서버한도·시험session/ZIP크기/SHA·공동시각을 확보하고 adapter 차이만 최소 조정한다. 검증을 느슨하게 맞추지 않는다.
+
+## 공개 뷰어와 집 PC 보존 서버 합성 시연의 범위
+
+| 항목 | 공개 뷰어 지원 프로필 | 보존 서버 합성 시연 |
+|---|---|---|
+| 목록 응답 | `items` 배열과 `next_cursor` 문자열/null을 기대 | 기존 합성 응답 기록은 `sessions` 외피였으며, 별도 HTTP 클라이언트로 목록을 조회 |
+| 다운로드 검증 | `X-Session-ID`, `X-Archive-SHA256`, `Content-Length` 각 1개와 목록의 기대값·실제 파일 바이트를 대조 | 기존 합성 응답에는 `Content-Length`가 있었고 두 X 헤더는 없었음. 별도 HTTP 클라이언트로 원본 크기·SHA-256을 대조 후 저장된 ZIP을 뷰어로 열었음 |
+| 확인 범위 | 지원 프로필과 시험용 loopback fixture에서 직접 다운로드·검증·열기 시험 | 합성 ZIP 저장본의 Depth 점군 및 ROI 저장·재열기 확인. 실제 서버와 뷰어 서버 패널의 공동 연결은 미검증 |
+
+[공개 포트폴리오의 합성 시연 설명](https://github.com/psy0635-ctrl/injidong-rgbd-portfolio)과 [앱 사용법](../apps/local_review/README.md#시험용-http-서버와-클라이언트)을 참고한다.
